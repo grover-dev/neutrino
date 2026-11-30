@@ -37,7 +37,3 @@ deployments:
         source_file: "compose.yaml"
         deployment_target: "/opt/neutrino/"
         post_commands: "cd /opt/neutrino && sudo docker compose up -d --build"
-  # - destination_name: "db_server"
-  #   destination: "db@db"
-  #   targets:
-  #     - name: "server docker"
