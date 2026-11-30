@@ -1,0 +1,1 @@
+Application to validate control of the pi pico motor controller. The app accepts a commandable duty cycle from [-1.0, 1.0] to both motors in a single shot. It issues the last set values at 10 Hz to ensure that the pico motor watchdog stays pet.
