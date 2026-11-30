@@ -1,0 +1,15 @@
+[Unit]
+Description=Run the Vehicle Controller Application
+After=network.target
+#FIXME: May also need to run after usb service comes up?
+
+
+[Service]
+Type=simple
+ExecStart= /usr/local/bin/neutrino
+User=nobody
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

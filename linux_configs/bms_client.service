@@ -1,0 +1,15 @@
+[Unit]
+Description=Run the BMS Telemetry Client script
+After=network.target
+#FIXME: May also need to run after bluetooth stack comes up?
+
+
+[Service]
+Type=simple
+ExecStart= /usr/local/bin/bms_client.py
+User=nobody
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
