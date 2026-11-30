@@ -1,9 +1,9 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["pyyaml"]
+# dependencies = ["pyyaml", "python-osc", "matplotlib"]
 # ///
-"""Keyboard drive: WASD motor duty-cycle commands + background watchdog pet.
+"""Drive by keyboard (WASD) or OSC joystick + background watchdog pet.
 
 Struct/field hashes come from generated/schema/*.yaml. Every command is one
 JSON CommandRequest datagram sent to the vehicle's command socket:
@@ -15,14 +15,24 @@ Controls (hold to drive; release ramps back to the latched values, else 0):
     a  steer: A +max, B -max       d  steer: A -max, B +max
     (--invert flips every sign above)
     l  latch current A/B duty      c  clear latch (ramps back to 0)
-    space  stop now (duty 0, clears latch)
-    q  quit (duty 0, motors disabled)
+    space  stop now (duty 0, clears latch, back to keyboard mode)
+    j  toggle keyboard / joystick mode
+    q  quit (duty 0, motors disabled); closing the plot window does the same
 
 A terminal only reports key presses (via autorepeat), not releases, so a key
 counts as held until --hold-timeout passes without another repeat.
 
+Joystick mode: the right stick from an OSC sender (e.g. the Data OSC iPhone
+app) sets the targets -- up/down drives both motors, left/right steers like
+a/d. Axes arrive on /gameController/stick/right/x and .../y (--osc-addr to
+change the prefix). The app only sends stick changes, so link health comes
+from a stream that updates constantly: /data/motion/accelerometer
+(--osc-heartbeat). If that goes silent for JOY_TIMEOUT_S the joystick targets
+are zeroed. Duty still ramps at --ramp in both modes.
+
 Usage:
     uv run scripts/drive.py [--host 100.110.162.38] [--max 0.5] [--ramp 0.5]
+                            [--osc-port 8000]
 """
 
 import argparse
@@ -37,9 +47,13 @@ import time
 import tty
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import yaml
+from pythonosc.dispatcher import Dispatcher
+from pythonosc.osc_server import ThreadingOSCUDPServer
 
 RATE_HZ = 10.0
+JOY_TIMEOUT_S = 2.0
 REPO = Path(__file__).resolve().parent.parent
 
 
@@ -126,6 +140,72 @@ def ack_loop(port, stats, stop):
         stats[key] += 1
 
 
+class Joystick:
+    """Latest right-stick (x, y) from OSC, +y up, and when the heartbeat last arrived."""
+
+    def __init__(self, port, addr, heartbeat):
+        self.addr = addr
+        self.heartbeat = heartbeat
+        self.x = self.y = 0.0
+        self.t = None
+        disp = Dispatcher()
+        disp.set_default_handler(self.on_message)
+        self.server = ThreadingOSCUDPServer(("0.0.0.0", port), disp)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def on_message(self, address, *args):
+        if address.startswith(self.heartbeat):  # covers .../x, .../y, .../z too
+            self.t = time.monotonic()
+        try:  # endswith: tolerate an app-added prefix such as /data
+            if address.endswith(self.addr + "/x"):
+                self.x = float(args[0])
+            elif address.endswith(self.addr + "/y"):
+                self.y = float(args[0])
+        except (IndexError, TypeError, ValueError):
+            pass
+
+    def age(self):
+        return float("inf") if self.t is None else time.monotonic() - self.t
+
+    def alive(self):
+        return self.age() <= JOY_TIMEOUT_S
+
+    def status(self):
+        """'phone LIVE | watchdog ok' style summary of link and watchdog state."""
+        if self.alive():
+            return f"phone LIVE ({self.age():.1f}s) | watchdog ok"
+        if self.t is None:
+            return "phone NOT SEEN | watchdog TRIPPED"
+        return f"phone LOST ({self.age():.0f}s) | watchdog TRIPPED"
+
+
+class Plot:
+    """One panel: the right stick, titled with the active mode."""
+
+    def __init__(self):
+        plt.ion()
+        self.fig, ax = plt.subplots(figsize=(4, 4.6), layout="constrained")
+        ax.set(xlim=(-1.05, 1.05), ylim=(-1.05, 1.05), aspect="equal")
+        ax.axhline(0, color="0.85", lw=0.8)
+        ax.axvline(0, color="0.85", lw=0.8)
+        self.dot = ax.plot([0], [0], "o", ms=14, color="#2a78d6")[0]
+        self.title = ax.set_title("")
+        self.fig.show()
+
+    def update(self, joy, mode):
+        self.dot.set_data([joy.x], [joy.y])
+        self.dot.set_color("#2a78d6" if joy.alive() else "0.6")
+        self.title.set_text(f"mode: {mode.upper()}   [j] toggles\n"
+                            f"{joy.status()}\n"
+                            f"right stick {joy.x:+.2f} {joy.y:+.2f}")
+        self.title.set_color("black" if joy.alive() else "#c0392b")
+        self.fig.canvas.draw_idle()
+        self.fig.canvas.flush_events()
+
+    def closed(self):
+        return not plt.fignum_exists(self.fig.number)
+
+
 def approach(cur, target, step):
     if cur < target:
         return min(cur + step, target)
@@ -137,6 +217,11 @@ def main():
     ap.add_argument("--host", default="100.110.162.38", help="vehicle address")
     ap.add_argument("--port", type=int, default=34255, help="vehicle command port")
     ap.add_argument("--ack-port", type=int, default=34256, help="local port for responses")
+    ap.add_argument("--osc-port", type=int, default=8000, help="local UDP port for OSC")
+    ap.add_argument("--osc-addr", default="/gameController/stick/right",
+                    help="right-stick OSC prefix; x and y arrive on <prefix>/x and <prefix>/y")
+    ap.add_argument("--osc-heartbeat", default="/data/motion/accelerometer",
+                    help="OSC address prefix that streams constantly; silence = link lost")
     ap.add_argument("--max", type=float, default=0.5, help="duty-cycle magnitude limit")
     ap.add_argument("--ramp", type=float, default=0.5, help="ramp rate, duty per second")
     ap.add_argument("--hold-timeout", type=float, default=0.6,
@@ -162,6 +247,9 @@ def main():
     stats = {"ok": 0, "fail": 0}
     threading.Thread(target=pet_loop, args=(cmd, stop), daemon=True).start()
     threading.Thread(target=ack_loop, args=(args.ack_port, stats, stop), daemon=True).start()
+    joy = Joystick(args.osc_port, args.osc_addr, args.osc_heartbeat)
+    plot = Plot()
+    mode = "keyboard"
 
     m = -args.max if args.invert else args.max
     targets = {"w": (m, m), "s": (-m, -m), "a": (m, -m), "d": (-m, m)}
@@ -174,11 +262,12 @@ def main():
     old_tty = termios.tcgetattr(fd)
     tty.setcbreak(fd)  # keeps Ctrl-C working
     print(f"driving {args.host}:{args.port}  max={args.max}  ramp={args.ramp}/s  "
-          f"{'INVERTED  ' if args.invert else ''}"
-          "[wasd] drive  [l] latch  [c] clear  [space] stop  [q] quit")
+          f"OSC on :{args.osc_port}  {'INVERTED  ' if args.invert else ''}"
+          "[wasd] drive  [l] latch  [c] clear  [j] joystick  [space] stop  [q] quit")
     try:
         period = 1.0 / RATE_HZ
         next_t = time.monotonic()
+        drawn = False  # status block printed yet (for the cursor-up redraw)
         while True:
             # Drain all pending keys until this tick is due
             while (timeout := next_t - time.monotonic()) > 0:
@@ -190,6 +279,10 @@ def main():
                     return
                 if key == " ":
                     held, latched, duty_a, duty_b = None, None, 0.0, 0.0
+                    mode = "keyboard"
+                elif key == "j":
+                    held, latched = None, None
+                    mode = "joystick" if mode == "keyboard" else "keyboard"
                 elif key == "l":
                     held, latched = None, (duty_a, duty_b)
                 elif key == "c":
@@ -198,9 +291,17 @@ def main():
                     held, held_at = key, time.monotonic()
             next_t += period
 
+            if plot.closed():
+                return
             if held and time.monotonic() - held_at > args.hold_timeout:
                 held = None
-            ta, tb = targets[held] if held else (latched or (0.0, 0.0))
+            if mode == "joystick":
+                # Arcade mix, same signs as w/s and a/d; zero if the phone went silent
+                x, y = (joy.x, joy.y) if joy.alive() else (0.0, 0.0)
+                ta = max(-1.0, min(1.0, y - x)) * m
+                tb = max(-1.0, min(1.0, y + x)) * m
+            else:
+                ta, tb = targets[held] if held else (latched or (0.0, 0.0))
             duty_a = approach(duty_a, ta, step)
             duty_b = approach(duty_b, tb, step)
 
@@ -208,19 +309,29 @@ def main():
             cmd.send("MotorControllerCommand", "enable_motors_bool", 1)
             cmd.send("MotorControllerCommand", "motor_a_duty_cycle", duty_a)
             cmd.send("MotorControllerCommand", "motor_b_duty_cycle", duty_b)
+            plot.update(joy, mode)
 
             acks = stats.get("acks") or f"ok {stats['ok']} fail {stats['fail']}"
             latch = f"{latched[0]:+.2f}/{latched[1]:+.2f}" if latched else "off"
+            if mode == "joystick":
+                src = f"JOYSTICK  stick {joy.x:+.2f} {joy.y:+.2f}"
+            else:
+                src = f"KEYBOARD  key {held or '-'}  latch {latch}"
+            # Two lines redrawn in place: \x1b[1A = cursor up, \x1b[2K = clear line
             sys.stdout.write(
-                f"\r key {held or '-'}  A {duty_a:+.2f}  B {duty_b:+.2f}  latch {latch}  "
-                f"sent {cmd.sent}  acks {acks}   "
+                ("\x1b[1A" if drawn else "")
+                + f"\r\x1b[2K DUTY  A {duty_a:+.2f}  B {duty_b:+.2f}   <- {src}\n"
+                + f"\r\x1b[2K sent {cmd.sent}  acks {acks}  {joy.status()}"
             )
             sys.stdout.flush()
+            drawn = True
     except KeyboardInterrupt:
         pass
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_tty)
         stop.set()
+        joy.server.shutdown()
+        plt.close("all")
         for _ in range(3):  # UDP: repeat the stop a few times
             cmd.send("MotorControllerCommand", "motor_a_duty_cycle", 0.0)
             cmd.send("MotorControllerCommand", "motor_b_duty_cycle", 0.0)
