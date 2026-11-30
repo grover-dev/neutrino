@@ -1,0 +1,1 @@
+Deploys the targets as described in the targets.yaml. Run iwth `uv run deployment/deploy.py` at the repo directory, this will attempt to deploy every target. A ping test is attempted for each target, if any fail the deployment process is aborted. To choose a specific target, us `uv run deployment/deploy.py -d DESTINATION_NAME_IN_YAML`.

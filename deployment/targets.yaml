@@ -1,18 +1,20 @@
-destination: "jetson@jetson"
-targets:
-  - name: "vehicle controller"
-    pre_commands: "sudo systemctl stop vehicle_controller.service && sudo pkill -f neutrino"
-    source_file: "target/aarch64-unknown-linux-gnu/release/neutrino"
-    deployment_target: /usr/local/bin/
-  - name: "vehicle controller service file"
-    source_file: "linux_configs/vehicle_controller.service"
-    deployment_target: "/etc/systemd/system/"
-    post_commands: "sudo systemctl daemon-reload && sudo systemctl enable vehicle_controller.service && sudo systemctl start vehicle_controller.service"
-  - name: "bms client"
-    pre_commands: "sudo systemctl stop bms_client.service && sudo pkill -f bms_client.py"
-    source_file: "scripts/bms_client.py"
-    deployment_target: /usr/local/bin/
-  - name: "bms client service file"
-    source_file: "linux_configs/bms_client.service"
-    deployment_target: "/etc/systemd/system/"
-    post_commands: "sudo systemctl daemon-reload && sudo systemctl enable bms_client.service && sudo systemctl start bms_client.service"
+deployments:
+  - destination_name: "jetson"
+    destination: "jetson@jetson"
+    targets:
+      - name: "vehicle controller"
+        pre_commands: "sudo systemctl stop vehicle_controller.service && sudo pkill -f neutrino"
+        source_file: "target/aarch64-unknown-linux-gnu/release/neutrino"
+        deployment_target: /usr/local/bin/
+      - name: "vehicle controller service file"
+        source_file: "linux_configs/vehicle_controller.service"
+        deployment_target: "/etc/systemd/system/"
+        post_commands: "sudo systemctl daemon-reload && sudo systemctl enable vehicle_controller.service && sudo systemctl start vehicle_controller.service"
+      - name: "bms client"
+        pre_commands: "sudo systemctl stop bms_client.service && sudo pkill -f bms_client.py"
+        source_file: "scripts/bms_client.py"
+        deployment_target: /usr/local/bin/
+      - name: "bms client service file"
+        source_file: "linux_configs/bms_client.service"
+        deployment_target: "/etc/systemd/system/"
+        post_commands: "sudo systemctl daemon-reload && sudo systemctl enable bms_client.service && sudo systemctl start bms_client.service"
