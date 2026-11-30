@@ -42,7 +42,6 @@ path = "schema"
 [workspace]
 members = [
     ".",
-    "db",
     "devices",
     "server",
     "schema",

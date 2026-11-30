@@ -18,3 +18,7 @@ deployments:
         source_file: "linux_configs/bms_client.service"
         deployment_target: "/etc/systemd/system/"
         post_commands: "sudo systemctl daemon-reload && sudo systemctl enable bms_client.service && sudo systemctl start bms_client.service"
+  # - destination_name: "db_server"
+  #   destination: "db@db"
+  #   targets:
+  #     - name: "server docker"
