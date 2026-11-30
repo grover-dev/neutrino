@@ -19,9 +19,6 @@ features = ["derive"]
 version = "0.1.0"
 path = "commands"
 
-[dependencies.db]
-path = "db"
-
 [dependencies.derive_more]
 version = "2.1.1"
 features = ["full"]
