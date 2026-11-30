@@ -2,4 +2,5 @@
 *.pyc
 *.log
 *.db
+.env
 generated/
