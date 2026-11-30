@@ -12,7 +12,8 @@ Deployment is handled via the deployment script `deployment/deploy.py`. This scr
 
 # Telemetry server (TimescaleDB + ingest)
 
-Fill in `.env` first (`POSTGRES_PASSWORD`, `TAILSCALE_IP`).
+Deployed: fill in `.env` first (`POSTGRES_PASSWORD`, `TAILSCALE_IP`).
+Local: add `--env-file .env.local` after `docker compose` in every command below.
 
 Build the ingest binary:
 

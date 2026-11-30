@@ -1,10 +1,12 @@
 # compose.yaml — telemetry server: TimescaleDB plus the ingest binary.
 #
-#   docker compose up -d --build
+#   docker compose up -d --build                          # deployed, reads .env
+#   docker compose --env-file .env.local up -d --build    # local testing
 #
-# Needs a .env file next to this one (keep it out of git):
+# .env holds the real values and is kept out of git; .env.local holds
+# localhost defaults and is committed. Both define:
 #   POSTGRES_PASSWORD=<letters and digits only, it is pasted into a URL below>
-#   TAILSCALE_IP=<this machine's Tailscale address>
+#   TAILSCALE_IP=<address the telemetry UDP port is published on>
 #
 # No tables are created here: the schema is owned by the Rust ingest code
 # (server/src/main.rs).

@@ -18,6 +18,25 @@ deployments:
         source_file: "linux_configs/bms_client.service"
         deployment_target: "/etc/systemd/system/"
         post_commands: "sudo systemctl daemon-reload && sudo systemctl enable bms_client.service && sudo systemctl start bms_client.service"
+  - destination_name: "db-server"
+    destination: "root@boatforge-telem-ingest-db"
+    targets:
+      # Nested path mirrors the local one so Ingest.Dockerfile works unchanged.
+      - name: "ingest binary"
+        pre_commands: "sudo mkdir -p /opt/neutrino/target/x86_64-unknown-linux-musl/release"
+        source_file: "target/x86_64-unknown-linux-musl/release/server"
+        deployment_target: "/opt/neutrino/target/x86_64-unknown-linux-musl/release/"
+      - name: "ingest dockerfile"
+        source_file: "Ingest.Dockerfile"
+        deployment_target: "/opt/neutrino/"
+      - name: "env file"
+        source_file: ".env"
+        deployment_target: "/opt/neutrino/"
+      # Last, so everything above is in place before the containers start.
+      - name: "compose file"
+        source_file: "compose.yaml"
+        deployment_target: "/opt/neutrino/"
+        post_commands: "cd /opt/neutrino && sudo docker compose up -d --build"
   # - destination_name: "db_server"
   #   destination: "db@db"
   #   targets:
