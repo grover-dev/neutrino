@@ -6,8 +6,8 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart= /usr/local/bin/bms_client.py
-User=nobody
+ExecStart=/home/jetson/.local/bin/uv run --script /usr/local/bin/bms_client.py
+User=jetson
 Restart=on-failure
 RestartSec=5
 
