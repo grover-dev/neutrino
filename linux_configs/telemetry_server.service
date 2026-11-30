@@ -1,0 +1,21 @@
+[Unit]
+Description=Start the telemetry server containers (TimescaleDB + ingest)
+# Docker restarts the containers itself at boot, but the ingest container
+# publishes its port on the Tailscale address and fails to start if Docker
+# comes up before Tailscale has that address. This runs afterwards and starts
+# whatever is not running.
+After=docker.service tailscaled.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/neutrino
+# Wait until the Tailscale interface has an IPv4 address to bind to.
+ExecStartPre=/bin/sh -c 'until ip -4 addr show tailscale0 2>/dev/null | grep -q inet; do sleep 1; done'
+ExecStart=/usr/bin/docker compose up -d
+# Give up instead of waiting forever if Tailscale never comes up.
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target
