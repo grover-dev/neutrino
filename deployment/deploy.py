@@ -10,6 +10,7 @@ Usage:
   uv run deployment/deploy.py -d jetson    # one destination, by destination_name
 """
 import argparse
+import hashlib
 import shlex
 import subprocess
 import sys
@@ -35,28 +36,70 @@ def is_reachable(dest: str) -> bool:
     return result.returncode == 0
 
 
+def remote_hashes(dest: str, targets: list[dict], sources: list[Path]) -> list[str] | None:
+    """sha256 of each target's file as it currently is on dest, in target order.
+
+    "-" stands for a file that is missing (or unreadable without sudo), which
+    never equals a real hash, so that file gets copied. Also creates the
+    staging directory, to save a separate ssh session. None if ssh failed.
+    """
+    lines = [f"mkdir -p {STAGE}"]
+    for t, src in zip(targets, sources):
+        lines.append(f"p={shlex.quote(t['deployment_target'])}")
+        # Same rule as `install`: a directory target receives the source's name.
+        lines.append(f'[ -d "$p" ] && p="${{p%/}}"/{shlex.quote(src.name)}')
+        lines.append('h=$(sha256sum "$p" 2>/dev/null | cut -d" " -f1)')
+        lines.append('echo "${h:--}"')
+    result = subprocess.run(
+        ["ssh", dest, "bash -s"],
+        input="\n".join(lines) + "\n",
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    if result.returncode != 0:
+        return None
+    # Take the tail, in case a remote shell profile prints something first.
+    hashes = result.stdout.split()[-len(targets) :] if targets else []
+    return hashes if len(hashes) == len(targets) else None
+
+
 def deploy(deployment: dict) -> str | None:
     """Deploy one destination. Returns None on success, or why it did not happen."""
     dest = deployment["destination"]
+    targets = deployment["targets"]
 
-    # Build one remote script so everything runs in a single ssh session
-    # (at most one sudo password prompt).
-    lines = ["set -e"]
     sources = []
-    for t in deployment["targets"]:
+    for t in targets:
         src = REPO / t["source_file"]
         if not src.is_file():
             return f"missing source for '{t['name']}': {src}"
         sources.append(src)
+
+    hashes = remote_hashes(dest, targets, sources)
+    if hashes is None:
+        return "failed to check remote files"
+
+    # Build one remote script so everything runs in a single ssh session
+    # (at most one sudo password prompt).
+    lines = ["set -e"]
+    changed = []
+    for t, src, remote_hash in zip(targets, sources, hashes):
+        unchanged = hashlib.sha256(src.read_bytes()).hexdigest() == remote_hash
         mode = oct(src.stat().st_mode & 0o777)[2:]  # keep local permission bits
         lines.append(f"echo {shlex.quote('==> ' + t['name'])}")
+        # pre/post commands run even when the copy is skipped: a service
+        # stopped by one target is often restarted by another target's post.
         if pre := t.get("pre_commands"):
             # Allowed to fail: nothing to stop/kill on a first deploy.
             lines.append(f"{{ {pre}; }} || true")
-        # Destinations are root-owned, so stage in /tmp and install with sudo.
-        lines.append(
-            f"sudo install -m {mode} {STAGE}/{src.name} {shlex.quote(t['deployment_target'])}"
-        )
+        if unchanged:
+            lines.append("echo '    unchanged, copy skipped'")
+        else:
+            changed.append(src)
+            # Destinations are root-owned, so stage in /tmp and install with sudo.
+            lines.append(
+                f"sudo install -m {mode} {STAGE}/{src.name} {shlex.quote(t['deployment_target'])}"
+            )
         if post := t.get("post_commands"):
             lines.append(post)
     lines.append(f"rm -rf {STAGE}")
@@ -65,8 +108,7 @@ def deploy(deployment: dict) -> str | None:
         script = Path(tmp) / "run.sh"
         script.write_text("\n".join(lines) + "\n")
         steps = {
-            "create staging directory": ["ssh", dest, f"mkdir -p {STAGE}"],
-            "copy files": ["scp", *sources, script, f"{dest}:{STAGE}/"],
+            "copy files": ["scp", *changed, script, f"{dest}:{STAGE}/"],
             "run install script": ["ssh", "-t", dest, f"bash {STAGE}/run.sh"],
         }
         for step, command in steps.items():

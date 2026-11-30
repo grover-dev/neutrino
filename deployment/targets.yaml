@@ -32,6 +32,11 @@ deployments:
       - name: "env file"
         source_file: ".env"
         deployment_target: "/opt/neutrino/"
+      # Starts the containers after boot; enabled only, the compose target below starts them now.
+      - name: "telemetry server service file"
+        source_file: "linux_configs/telemetry_server.service"
+        deployment_target: "/etc/systemd/system/"
+        post_commands: "sudo systemctl daemon-reload && sudo systemctl enable telemetry_server.service"
       # Last, so everything above is in place before the containers start.
       - name: "compose file"
         source_file: "compose.yaml"
