@@ -20,10 +20,10 @@ services:
     volumes:
       - neutrino-db-data:/var/lib/postgresql/data
     ports:
-      # Localhost only. The ingest container does not use this; it reaches the
-      # database as "db" over the compose network. Add a second entry on
-      # ${TAILSCALE_IP} when other machines need to query the database.
-      - "127.0.0.1:5432:5432"
+      # Tailscale address only, for readers on other machines (Grafana, psql).
+      # The ingest container does not use this; it reaches the database as
+      # "db" over the compose network.
+      - "${TAILSCALE_IP:?set TAILSCALE_IP in .env}:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
