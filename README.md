@@ -1,3 +1,9 @@
+# Documentation
+
+See docs/ for details on system architecture.
+
+# Building
+
 To build for arm64:
 
 # Build the custom container locally

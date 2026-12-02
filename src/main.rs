@@ -61,12 +61,9 @@ fn main() {
     // app monotonic time!
     let now = Instant::now();
 
-    // Lol... need to add a dev rule
     let mut gps = gps::Gps::new("/dev/gps");
-    // FIXME: how to hard wire these? tbd...
     let mut digital_compass =
         pico_digital_compass::PicoDigitalCompass::new("/dev/pico_digital_compass");
-    // FIXME: update udev rules for the new motor controller
     let mut motor = pico_motor_control::PicoMotorController::new("/dev/pico_motor_control");
 
     let mut bms: bms::DynessBms = bms::DynessBms::new("127.0.0.1:9000");
