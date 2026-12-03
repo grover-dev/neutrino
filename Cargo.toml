@@ -43,7 +43,7 @@ path = "schema"
 members = [
     ".",
     "devices",
-    "server",
+    "tangent",
     "schema",
     "commands",
     "roundtrip_test",
