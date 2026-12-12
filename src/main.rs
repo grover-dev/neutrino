@@ -13,7 +13,7 @@ use commands::{CommandRequest, CommandResponse, Resp};
 use serde::Serialize;
 use std::{net::UdpSocket, thread, time::Duration};
 
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const WATCHDOG_TIMEOUT_SECS: u64 = 2;
 
@@ -21,14 +21,54 @@ const WATCHDOG_TIMEOUT_SECS: u64 = 2;
 // i want to create a trait that will append a timestamp field + add a to json method for any given struct?
 // - or this could be a free floating function, tbd... former if telemetry becomes a special type
 
-fn send_telem<T: Serialize>(data: T, socket: &UdpSocket) {
+// These receive the bare blackboard
+const TELEM_DESTINATIONS: [&str; 1] = [
+    "100.92.29.0:34254", // laptop
+];
+// These receive the blackboard wrapped in a TangentPacket
+const TANGENT_DESTINATIONS: [&str; 1] = [
+    "100.117.64.114:34254", // tangent
+];
+// Command responses go back to the laptop only
+const RESPONSE_DESTINATION: &str = "100.92.29.0:34256";
+
+// Name this vehicle is stored under in the tangent database
+const TELEM_SOURCE: &str = "boat";
+
+/// Envelope the tangent ingest server requires, see Packet in tangent/src/main.rs
+#[derive(Serialize)]
+struct TangentPacket<T> {
+    source: &'static str,
+    msg_type: &'static str,
+    timestamp: i64, // unix milliseconds
+    data: T,
+}
+
+/// Wall clock time in unix milliseconds (0 if the clock is set before 1970)
+fn unix_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn parse_destinations(addrs: &[&str]) -> Vec<SocketAddr> {
+    addrs
+        .iter()
+        .map(|addr| addr.parse().expect("invalid destination address"))
+        .collect()
+}
+
+fn send_telem<T: Serialize>(data: T, socket: &UdpSocket, destinations: &[SocketAddr]) {
     // first: convert to json
-    // second: send over ud p
+    // second: send over udp, once per destination
 
     match serde_json::to_string(&data) {
         Ok(json_string) => {
             let bytes: &[u8] = json_string.as_bytes();
-            let _ = socket.send(bytes);
+            for destination in destinations {
+                let _ = socket.send_to(bytes, destination);
+            }
         }
         Err(e) => eprintln!("Serialization failed: {}", e),
     }
@@ -75,10 +115,12 @@ fn main() {
     // - Camera data // defer
 
     // FIXME: Add some config or something for socket coordination...
+    // The sending sockets are left unconnected and every send names its
+    // destination. connect() on a UDP socket fixes the source address at that
+    // moment, which is the wrong one if we start before Tailscale is up.
     let telem_socket = UdpSocket::bind("0.0.0.0:0").expect("socket failed to bind");
-    telem_socket
-        .connect("100.92.29.0:34254")
-        .expect("socket failed to connect");
+    let telem_destinations = parse_destinations(&TELEM_DESTINATIONS);
+    let tangent_destinations = parse_destinations(&TANGENT_DESTINATIONS);
 
     let fallback_addr = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0);
     let command_socket = UdpSocket::bind("0.0.0.0:34255").expect("socket failed to bind");
@@ -87,9 +129,9 @@ fn main() {
         .expect("failed to mark socket as non blocking");
 
     let response_socket = UdpSocket::bind("0.0.0.0:0").expect("socket failed to bind");
-    response_socket
-        .connect("100.92.29.0:34256")
-        .expect("socket failed to connect");
+    let response_destination: SocketAddr = RESPONSE_DESTINATION
+        .parse()
+        .expect("invalid response destination");
 
     println!("Initialization completed, running...");
     let mut is_first_run = 1;
@@ -143,7 +185,7 @@ fn main() {
             match serde_json::to_string(&response) {
                 Ok(json_string) => {
                     let bytes: &[u8] = json_string.as_bytes();
-                    let _ = response_socket.send(bytes);
+                    let _ = response_socket.send_to(bytes, response_destination);
                 }
                 Err(e) => eprintln!("Serialization failed: {}", e),
             }
@@ -218,7 +260,17 @@ fn main() {
 
         blackboard.vehicle_watchdog.keep_alive = 0;
 
-        send_telem(blackboard, &telem_socket);
+        send_telem(blackboard, &telem_socket, &telem_destinations);
+        send_telem(
+            TangentPacket {
+                source: TELEM_SOURCE,
+                msg_type: "blackboard",
+                timestamp: unix_millis(),
+                data: blackboard,
+            },
+            &telem_socket,
+            &tangent_destinations,
+        );
 
         // FIXME: Not quite right butgood nuff for now
         thread::sleep(Duration::from_millis(100));

@@ -1,11 +1,15 @@
 [Unit]
 Description=Run the BMS Telemetry Client script
-After=network.target
-#FIXME: May also need to run after bluetooth stack comes up?
+After=network.target bluetooth.target
 
 
 [Service]
 Type=simple
+# Drop any BLE link left over from a previous run. The link is held by
+# bluetoothd, not by the script, so it outlives a stop/restart; while it is up
+# the BMS does not advertise and the new client cannot find it.
+# MAC must match DEVICE in bms_client.py. "-" = allowed to fail (nothing to drop).
+ExecStartPre=-/usr/bin/timeout 10 /usr/bin/bluetoothctl disconnect 53:EE:10:0C:35:37
 ExecStart=/home/jetson/.local/bin/uv run --script /usr/local/bin/bms_client.py
 User=jetson
 Restart=on-failure

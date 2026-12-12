@@ -8,6 +8,8 @@ After=network.target
 Type=simple
 ExecStart= /usr/local/bin/neutrino
 User=nobody
+# Serial devices (/dev/gps, /dev/pico_*) are owned by root:dialout
+SupplementaryGroups=dialout
 Restart=on-failure
 RestartSec=5
 
