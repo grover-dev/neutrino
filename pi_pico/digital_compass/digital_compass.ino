@@ -39,8 +39,12 @@ void setup(void) {
   // Set the function that will handle fully decoded packets
   packetSerial.setPacketHandler(&onPacketReceived);
 
+while(!Serial)
+{}
   // Try to initialize!
   if (!bno08x.begin_I2C()) {
+        Serial.println("could not connect. Fix and Reboot");
+
     // if (!bno08x.begin_UART(&Serial1)) {  // Requires a device with > 300 byte
     // UART buffer! if (!bno08x.begin_SPI(BNO08X_CS, BNO08X_INT)) {
     // FIXME: report this failure in telemetry instead of going silent
