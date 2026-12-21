@@ -18,6 +18,14 @@ deployments:
         source_file: "linux_configs/bms_client.service"
         deployment_target: "/etc/systemd/system/"
         post_commands: "sudo systemctl daemon-reload && sudo systemctl enable bms_client.service && sudo systemctl start bms_client.service"
+      - name: "gopro stream"
+        pre_commands: "sudo systemctl stop gopro_stream.service && sudo pkill -f gopro_stream.py"
+        source_file: "scripts/gopro_stream.py"
+        deployment_target: /usr/local/bin/
+      - name: "gopro stream service file"
+        source_file: "linux_configs/gopro_stream.service"
+        deployment_target: "/etc/systemd/system/"
+        post_commands: "sudo systemctl daemon-reload && sudo systemctl enable gopro_stream.service && sudo systemctl start gopro_stream.service"
   - destination_name: "db-server"
     destination: "root@boatforge-telem-ingest-db"
     targets:

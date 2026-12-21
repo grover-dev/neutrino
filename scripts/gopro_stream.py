@@ -12,6 +12,8 @@ Usage: uv run scripts/go_pro.py [--res 1080] [--fov wide] [--show] [--forward HO
 Without --show the stream runs (for VLC / another consumer at udp://@:8554) until Enter.
 --forward relays the stream to remote consumers (e.g. a LAN or Tailscale IP), which
 then read udp://@:PORT; it's repeatable and works with or without --show.
+Every --poll seconds the camera state is sent to the tangent telemetry server (--telemetry
+HOST:PORT) in the common envelope: {source, msg_type, timestamp (unix ms), data}.
 HERO11 webcam mode is fixed at 30 fps (max 1080p30) regardless of the camera's video fps setting.
 """
 
@@ -59,6 +61,11 @@ DECODE_URL = f"udp://127.0.0.1:{DECODE_PORT}?overrun_nonfatal=1&fifo_size=500000
 # 1280) those IP-fragment, and losing either fragment drops all 7 packets, so the
 # relay splits them on TS packet boundaries: 1128 bytes (6 packets) + 28 header < 1280
 FORWARD_CHUNK = 6 * 188
+
+# Tangent ingest server, same destination and source name as src/main.rs
+TANGENT_ADDRESS = "100.117.64.114:34254"
+TELEM_SOURCE = "boat"
+TELEM_MSG_TYPE = "gopro"
 
 START_ATTEMPTS = 3  # webcam start tries (resetting the camera between) before giving up
 STALL_SECONDS = 5.0  # with --show: no stream bytes for this long -> restart the webcam
@@ -114,14 +121,18 @@ def json_value(value):
 
 
 class TelemetrySender:
-    """Sends one JSON datagram per state poll over UDP.
+    """Sends one JSON datagram per state poll over UDP to the tangent ingest server.
 
-    UDP so the camera loop never blocks on, or depends on, a listener: if nothing
-    is bound to the port, the datagram is just dropped.
+    Each datagram is the envelope tangent requires (see TangentPacket in src/main.rs
+    and Packet in tangent/src/main.rs); anything else is rejected by the server.
+
+    UDP so the camera loop never blocks on, or depends on, the server. The socket is
+    left unconnected and every send names its destination, so this works even if we
+    start before Tailscale is up.
     """
 
-    def __init__(self, port: int, stream_config: dict) -> None:
-        self._address = ("127.0.0.1", port)
+    def __init__(self, address: tuple[str, int], stream_config: dict) -> None:
+        self._address = address
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._stream_config = stream_config
 
@@ -131,17 +142,21 @@ class TelemetrySender:
         def section(ids: list) -> dict:
             return {i.name.lower(): json_value(state[i]) for i in ids if i in (state or {})}
 
-        message = {
-            "timestamp": time.time(),
-            "connection": connection,
-            "stream": self._stream_config,
-            "video": section(VIDEO_SETTINGS),
-            "sensor": section(SENSOR_SETTINGS),
-            "telemetry": section(STATUSES),
+        packet = {
+            "source": TELEM_SOURCE,
+            "msg_type": TELEM_MSG_TYPE,
+            "timestamp": time.time_ns() // 1_000_000,  # unix milliseconds
+            "data": {
+                "connection": connection,
+                "stream": self._stream_config,
+                "video": section(VIDEO_SETTINGS),
+                "sensor": section(SENSOR_SETTINGS),
+                "telemetry": section(STATUSES),
+            },
         }
         try:
-            self._socket.sendto(json.dumps(message).encode(), self._address)
-        except OSError as e:  # e.g. ECONNREFUSED from an earlier send with no listener
+            self._socket.sendto(json.dumps(packet).encode(), self._address)
+        except OSError as e:  # e.g. ENETUNREACH while Tailscale is down
             print(f"telemetry send failed: {e!r}")
 
     def close(self) -> None:
@@ -551,7 +566,7 @@ async def main(args: argparse.Namespace):
 
         webcam = Webcam(gopro, RESOLUTIONS[args.res], FOVS[args.fov])
         sender = TelemetrySender(
-            args.telemetry_port,
+            args.telemetry,
             {
                 "resolution": args.res,
                 "fov": args.fov,
@@ -565,7 +580,8 @@ async def main(args: argparse.Namespace):
         relay: UdpRelay | None = None
         try:
             await webcam.start()
-            print(f"Sending JSON telemetry to udp://127.0.0.1:{args.telemetry_port} every {args.poll}s")
+            host, port = args.telemetry
+            print(f"Sending '{TELEM_MSG_TYPE}' telemetry to tangent at udp://{host}:{port} every {args.poll}s")
             monitor = asyncio.create_task(monitor_state(webcam, gopro, args.poll, sender, health))
             destinations = ([("127.0.0.1", DECODE_PORT)] if args.show else []) + args.forward
             if destinations:
@@ -602,7 +618,7 @@ async def main(args: argparse.Namespace):
 
 
 def forward_address(value: str) -> tuple[str, int]:
-    """argparse type for --forward: HOST:PORT, with HOST resolved once (IPv4) at startup."""
+    """argparse type for --forward / --telemetry: HOST:PORT, with HOST resolved once (IPv4) at startup."""
     host, sep, port = value.rpartition(":")
     if not sep or not host or not port.isdigit() or not 0 < int(port) < 65536:
         raise argparse.ArgumentTypeError(f"expected HOST:PORT, got {value!r}")
@@ -618,7 +634,13 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--fov", choices=FOVS, default="wide", help="webcam field of view (default wide)")
     parser.add_argument("--show", action="store_true", help="display the stream in an OpenCV window")
     parser.add_argument("--poll", type=float, default=5.0, help="camera state poll interval in seconds (default 5)")
-    parser.add_argument("--telemetry-port", type=int, default=9595, help="localhost UDP port for JSON telemetry")
+    parser.add_argument(
+        "--telemetry",
+        type=forward_address,
+        default=TANGENT_ADDRESS,
+        metavar="HOST:PORT",
+        help=f"tangent ingest server for JSON telemetry (default {TANGENT_ADDRESS})",
+    )
     parser.add_argument(
         "--forward",
         type=forward_address,

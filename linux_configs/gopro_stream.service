@@ -1,0 +1,15 @@
+[Unit]
+Description=Run the gopro stream script
+After=network.target bluetooth.target
+
+
+[Service]
+Type=simple
+# IP is hardcoded to the telem ingest db ip over tailscale, should make this more config driven somehow in the future
+ExecStart=/home/jetson/.local/bin/uv run --script /usr/local/bin/gopro_stream.py --forward 100.117.64.114:8554
+User=jetson
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

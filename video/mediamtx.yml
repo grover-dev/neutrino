@@ -1,0 +1,9 @@
+paths:
+  live_stream:
+    # Ingest MPEG-TS over UDP or SRT
+    # source: srt://0.0.0.0:8890?mode=listener
+    source: udp://0.0.0.0:8554
+
+    # Forward directly to Twitch via encrypted RTMPS
+    forward:
+      # - dest: rtmps://ingest.global-contribute.live-video.net/app#live_123456789_
