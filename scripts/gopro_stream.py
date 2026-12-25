@@ -61,6 +61,12 @@ DECODE_URL = f"udp://127.0.0.1:{DECODE_PORT}?overrun_nonfatal=1&fifo_size=500000
 # 1280) those IP-fragment, and losing either fragment drops all 7 packets, so the
 # relay splits them on TS packet boundaries: 1128 bytes (6 packets) + 28 header < 1280
 FORWARD_CHUNK = 6 * 188
+# MPEG-TS stream types the server can use. The HERO11 also sends two private streams
+# (PID 0x200 type 0x80, PID 0x201 type 0x81). 0x81 is the code for AC-3 but the data
+# isn't AC-3, and mediamtx stops the whole source when it fails to parse it, so
+# TsFilter removes every other stream from the PMT and drops its packets.
+TS_PACKET = 188
+KEEP_STREAM_TYPES = {0x1B: "H.264", 0x24: "H.265", 0x0F: "AAC"}
 
 # Tangent ingest server, same destination and source name as src/main.rs
 TANGENT_ADDRESS = "100.117.64.114:34254"
@@ -401,9 +407,102 @@ def ensure_udp_port_free(port: int) -> None:
     bind_udp(port).close()
 
 
+def mpeg_crc32(data: bytes) -> int:
+    """CRC-32/MPEG-2, the checksum on PSI tables (not zlib.crc32, which is reflected)."""
+    crc = 0xFFFFFFFF
+    for byte in data:
+        crc ^= byte << 24
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x04C11DB7) if crc & 0x80000000 else crc << 1
+            crc &= 0xFFFFFFFF
+    return crc
+
+
+class TsFilter:
+    """Drops elementary streams whose type isn't in KEEP_STREAM_TYPES and removes
+    them from the PMT, so receivers never see them. Data that isn't whole TS
+    packets, and PMTs that span packets, pass through unchanged."""
+
+    def __init__(self) -> None:
+        self._pmt_pids: set[int] = set()
+        self._dropped: set[int] = set()
+
+    def filter(self, data: bytes) -> bytes:
+        if len(data) % TS_PACKET:
+            return data
+        out = bytearray()
+        for i in range(0, len(data), TS_PACKET):
+            packet = data[i : i + TS_PACKET]
+            if packet[0] != 0x47:
+                return data
+            pid = ((packet[1] & 0x1F) << 8) | packet[2]
+            if pid in self._dropped:
+                continue
+            if pid == 0:
+                self._read_pat(packet)
+            elif pid in self._pmt_pids:
+                packet = self._rewrite_pmt(packet)
+            out += packet
+        return bytes(out)
+
+    @staticmethod
+    def _section_start(packet: bytes) -> int | None:
+        """Index of the PSI section starting in this packet, if one does."""
+        if not packet[1] & 0x40:  # payload_unit_start_indicator
+            return None
+        control = (packet[3] >> 4) & 0x3
+        if not control & 0x1:  # no payload
+            return None
+        offset = 4 + (1 + packet[4] if control & 0x2 else 0)
+        if offset >= TS_PACKET:
+            return None
+        start = offset + 1 + packet[offset]  # skip pointer_field
+        return start if start + 12 <= TS_PACKET else None
+
+    def _read_pat(self, packet: bytes) -> None:
+        s = self._section_start(packet)
+        if s is None or packet[s] != 0x00:
+            return
+        end = min(s + 3 + (((packet[s + 1] & 0x0F) << 8) | packet[s + 2]) - 4, TS_PACKET)
+        for j in range(s + 8, end - 3, 4):
+            if (packet[j] << 8) | packet[j + 1]:  # program 0 is the network PID
+                self._pmt_pids.add(((packet[j + 2] & 0x1F) << 8) | packet[j + 3])
+
+    def _rewrite_pmt(self, packet: bytes) -> bytes:
+        s = self._section_start(packet)
+        if s is None or packet[s] != 0x02:
+            return packet
+        end = s + 3 + (((packet[s + 1] & 0x0F) << 8) | packet[s + 2])
+        if end > TS_PACKET:
+            return packet
+        pcr_pid = ((packet[s + 8] & 0x1F) << 8) | packet[s + 9]
+        es_start = s + 12 + (((packet[s + 10] & 0x0F) << 8) | packet[s + 11])
+        if es_start > end - 4:
+            return packet
+        kept = bytearray()
+        j = es_start
+        while j + 5 <= end - 4:
+            stream_type = packet[j]
+            es_pid = ((packet[j + 1] & 0x1F) << 8) | packet[j + 2]
+            entry_end = j + 5 + (((packet[j + 3] & 0x0F) << 8) | packet[j + 4])
+            if stream_type in KEEP_STREAM_TYPES:
+                kept += packet[j:entry_end]
+            elif es_pid != pcr_pid and es_pid not in self._dropped:
+                self._dropped.add(es_pid)
+                print(f"Dropping stream PID 0x{es_pid:X} (type 0x{stream_type:02X}) from relayed stream")
+            j = entry_end
+        section = bytearray(packet[s:es_start]) + kept
+        length = len(section) - 3 + 4  # section_length counts from after itself, CRC included
+        section[1] = (section[1] & 0xF0) | (length >> 8)
+        section[2] = length & 0xFF
+        section += mpeg_crc32(section).to_bytes(4, "big")
+        return bytes(packet[:s] + section).ljust(TS_PACKET, b"\xff")
+
+
 class UdpRelay:
     """Forwards the camera's UDP stream to each destination (the local decoder for
-    --show, remote --forward hosts), counting bytes received.
+    --show, remote --forward hosts), counting bytes received. Streams the server
+    can't use are stripped first (see TsFilter).
 
     OpenCV doesn't expose how many bytes it receives, so the relay measures the
     stream's network bitrate (video plus a few % of MPEG-TS overhead). The count
@@ -417,6 +516,7 @@ class UdpRelay:
         self._destinations = destinations
         self._failing: set[tuple[str, int]] = set()  # destinations whose last send failed
         self.byte_count = 0
+        self._ts_filter = TsFilter()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
@@ -427,7 +527,8 @@ class UdpRelay:
                 data = self._rx.recv(65535)
             except TimeoutError:
                 continue
-            self.byte_count += len(data)
+            self.byte_count += len(data)  # before filtering: what the camera sends
+            data = self._ts_filter.filter(data)
             chunks = [data[i : i + FORWARD_CHUNK] for i in range(0, len(data), FORWARD_CHUNK)]
             for destination in self._destinations:
                 # A failing destination (e.g. ENETUNREACH while Tailscale is down) mustn't
