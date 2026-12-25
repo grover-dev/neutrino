@@ -32,7 +32,7 @@ services:
   ingest:
     build:
       context: .
-      dockerfile: Ingest.Dockerfile
+      dockerfile: .docker/Ingest.Dockerfile
     environment:
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
     ports:
@@ -45,5 +45,12 @@ services:
     # The ingest binary exits on a database error; this restarts it.
     restart: unless-stopped
 
+  video:
+    image: bluenviron/mediamtx:1-ffmpeg
+    network_mode: host
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml
+      - /video:/video
+    restart: unless-stopped
 volumes:
   neutrino-db-data:

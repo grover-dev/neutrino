@@ -1,8 +1,15 @@
 paths:
-  live_stream:
+  boat_cam:
+    # TODO: Add a network topology to define all ports + ips
     # Ingest MPEG-TS over UDP or SRT
     # source: srt://0.0.0.0:8890?mode=listener
     source: udp://0.0.0.0:8554
+
+    record: yes
+    recordPath: /video/%path/%Y-%m-%d_%H-%M-%S
+    recordFormat: fmp4
+    recordSegmentDuration: 1m
+    recordDeleteAfter: 0s
 
     # Forward directly to Twitch via encrypted RTMPS
     forward:

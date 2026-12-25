@@ -35,7 +35,7 @@ deployments:
         source_file: "target/x86_64-unknown-linux-musl/release/server"
         deployment_target: "/opt/neutrino/target/x86_64-unknown-linux-musl/release/"
       - name: "ingest dockerfile"
-        source_file: "Ingest.Dockerfile"
+        source_file: ".docker/Ingest.Dockerfile"
         deployment_target: "/opt/neutrino/"
       - name: "env file"
         source_file: ".env"
