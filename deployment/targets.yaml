@@ -26,7 +26,7 @@ deployments:
         source_file: "linux_configs/gopro_stream.service"
         deployment_target: "/etc/systemd/system/"
         post_commands: "sudo systemctl daemon-reload && sudo systemctl enable gopro_stream.service && sudo systemctl start gopro_stream.service"
-  - destination_name: "db-server"
+  - destination_name: "cloud-server"
     destination: "root@boatforge-telem-ingest-db"
     targets:
       # Nested path mirrors the local one so Ingest.Dockerfile works unchanged.
@@ -45,6 +45,9 @@ deployments:
         source_file: "linux_configs/telemetry_server.service"
         deployment_target: "/etc/systemd/system/"
         post_commands: "sudo systemctl daemon-reload && sudo systemctl enable telemetry_server.service"
+      - name: "mediamtx config"
+        source_file: "video/mediamtx.yml"
+        deployment_target: "/video"
       # Last, so everything above is in place before the containers start.
       - name: "compose file"
         source_file: "compose.yaml"

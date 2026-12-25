@@ -49,7 +49,7 @@ services:
     image: bluenviron/mediamtx:1-ffmpeg
     network_mode: host
     volumes:
-      - ./mediamtx.yml:/mediamtx.yml
+      - /video/mediamtx.yml:/mediamtx.yml
       - /video:/video
     restart: unless-stopped
 volumes:

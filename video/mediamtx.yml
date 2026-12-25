@@ -1,3 +1,5 @@
+rtspAddress: :8555
+
 paths:
   boat_cam:
     # TODO: Add a network topology to define all ports + ips
@@ -12,5 +14,6 @@ paths:
     recordDeleteAfter: 0s
 
     # Forward directly to Twitch via encrypted RTMPS
-    forward:
+    # forward:
+    #   - dest: rtsp://localhost:8555/boat_cam
       # - dest: rtmps://ingest.global-contribute.live-video.net/app#live_123456789_
