@@ -16,7 +16,7 @@ paths:
     # Push to Twitch over RTMPS while the stream is online. The key comes from the
     # container's environment (TWITCH_STREAM_KEY in .env, passed in by compose.yaml),
     # so it never appears in this file. -c copy: no re-encoding.
-    runOnReady: >
-      ffmpeg -rtsp_transport tcp -i rtsp://localhost:$RTSP_PORT/$MTX_PATH
-      -c copy -f flv rtmps://ingest.global-contribute.live-video.net/app/$TWITCH_STREAM_KEY
-    runOnReadyRestart: yes
+    # runOnReady: >
+    #   ffmpeg -rtsp_transport tcp -i rtsp://localhost:$RTSP_PORT/$MTX_PATH
+    #   -c copy -f flv rtmps://ingest.global-contribute.live-video.net/app/$TWITCH_STREAM_KEY
+    # runOnReadyRestart: yes
