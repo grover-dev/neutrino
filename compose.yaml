@@ -52,5 +52,9 @@ services:
       - /video/mediamtx.yml:/mediamtx.yml
       - /video:/video
     restart: unless-stopped
+    environment:
+      # Read by the runOnReady hook in mediamtx.yml. Empty with .env.local, where
+      # the Twitch push just fails and retries.
+      TWITCH_STREAM_KEY: ${TWITCH_STREAM_KEY:-}
 volumes:
   neutrino-db-data:
