@@ -47,7 +47,7 @@ members = [
     "schema",
     "commands",
     "roundtrip_test",
-    "pwm_control",
+    "pwm_control", "sim",
 ]
 
 [profile.release]
